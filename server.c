@@ -1,4 +1,12 @@
+/*
+ * 文件名: server.c
+ * 说明:   智能网关中转服务端主入口
+ *         负责连接本地 MQTT Broker 并启动后台事件循环，同时通过 epoll (LT 模式)
+ *         管理多路设备 TCP 长连接（端口 9000），每秒执行一次心跳超时巡检。
+ */
 #include "server_function.h"
+
+/* 在线设备槽位数组（按 index 对应同一台设备的 fd、接收缓冲、活跃时间戳及状态） */
 int dev_len[MAX_EVENTS];
 int dev_fd[MAX_EVENTS];
 char dev_buf[MAX_EVENTS][BUF_SIZE];
@@ -12,8 +20,11 @@ int epfd;
 
 int main(void)
 {
+    /* 忽略 SIGPIPE，防止对端异常断开后写入导致服务端进程退出 */
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, NULL, _IONBF, 0);
+
+    /* 1. 初始化 libmosquitto 客户端并连接本地 MQTT Broker */
     mosquitto_lib_init();
     mosq = mosquitto_new("dev->server", true, 0);
     if (mosq == NULL)
@@ -39,6 +50,7 @@ int main(void)
         return 1;
     }
 
+    /* 2. 创建 TCP 监听套接字（开启 SO_REUSEADDR 支持快速重启） */
     int sockfd = socket(AF_INET, SOCK_STREAM, 0);
     if (sockfd == -1)
     {
@@ -66,6 +78,7 @@ int main(void)
     }
 
 
+    /* 3. 创建 epoll 实例并注册监听套接字，进入主事件循环（1s 超时配合心跳巡检） */
     epfd = epoll_create(1);
     struct epoll_event ev;
     memset(&ev, 0, sizeof(ev));
@@ -89,6 +102,7 @@ int main(void)
                 dev_happen_part(i);
             }
         }
+        /* 每次 epoll_wait 返回后触发一次全量心跳超时检查 */
         heart_check();
     }
 }

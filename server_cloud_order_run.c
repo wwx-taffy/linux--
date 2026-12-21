@@ -1,5 +1,10 @@
+/*
+ * 文件名: server_cloud_order_run.c
+ * 说明:   中转服务端下行 TCP 发送实现：封装 [server_id 4B][type 1B][len 4B][payload] 并回执发送失败
+ */
 #include "server_cloud_order_run.h"
 
+/* 循环写满指定字节数，防止 TCP 单次 write 部分发送 */
 int write_full(int fd,char *buf,int len)
 {
     int total=0;
@@ -29,6 +34,7 @@ static void reply_write_error(int dev_send_id)
     mosquitto_publish(mosq, NULL, publish_buf, strlen(error_buf), error_buf, 0, false);
 }
 
+/* 按自定义帧协议封装指令并发送到设备 TCP 连接，任一阶段写失败均向 MQTT 回传错误回执 */
 void send_order_msg(int dev_send_id,int dev_send_fd,char type,int data_len,char *data)
 {
     int server_id=SERVER_ID;

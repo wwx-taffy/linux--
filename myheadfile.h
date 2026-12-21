@@ -1,4 +1,8 @@
-﻿#ifndef __MYHEADFILE__
+﻿/*
+ * 文件名: myheadfile.h
+ * 说明:   智能网关项目公共系统头文件汇总
+ */
+#ifndef __MYHEADFILE__
 #define __MYHEADFILE__
 #include <stdio.h>
 #include <stdlib.h>

@@ -1,7 +1,14 @@
+/*
+ * 文件名: device_real_order_run.c
+ * 说明:   设备端指令执行与 RS485 Modbus RTU 继电器驱动业务实现
+ *         - 维护本地外设软件状态表（LED / DHT11）
+ *         - 执行 LED、DHT11 开关与主动检测指令（耗时 10 秒的在线检测异步投入线程池）
+ *         - 配置串口与 select 超时读取，封装单路/全开/全关/查询 Modbus RTU 帧并校验回包
+ */
 #include "device_real_headfile.h"
 #include "thread_pool.h"
 #define DEV_PACKAGE_NUM_MAX 1024
-int SINGLE = 2086175721;
+int SINGLE = 2086175721;                 /* 标识单路继电器控制命令（FC05）的特殊序号值 */
 struct dev_package_msg dev_package_msg[1024];
 int dev_package_num = 0;
 int WRContainer[WRFD_SIZE + 1];
@@ -9,6 +16,7 @@ int WR_COUNT = 0;
 struct timeval tv;
 fd_set rfds;
 
+/* 检查外设状态槽位是否越界 */
 void check_num(int num)
 {
     if (num >= DEV_PACKAGE_NUM_MAX)
@@ -19,6 +27,7 @@ void check_num(int num)
     return;
 }
 
+/* 初始化本地外设状态对象（0 号槽为 LED，1 号槽为 DHT11） */
 void dev_package_init()
 {
     memset(dev_package_msg, 0, sizeof(dev_package_msg));
@@ -41,6 +50,7 @@ void dev_package_init()
     dev_package_msg[dev_package_num++].dev_Status = DHT11_Status;
 }
 
+/* 释放初始化时动态分配的外设状态对象 */
 void dev_package_destory()
 {
     for (int i = 0; i < dev_package_num; i++)
@@ -64,6 +74,7 @@ void action_send( long long order_id,char *s1_name, char *s1_bool, char *s2_bool
     send_msg(DEV_SEND_TYPE_ORDER_REPLY, strlen(reply_buf), reply_buf);
 }
 
+/* 执行 LED 开启指令并回传状态与命令回执 */
 void led_on_action(long long order_id)
 {
     ((struct led_Status *)(dev_package_msg[0].dev_Status))->led_status = LED_ON;
@@ -71,6 +82,7 @@ void led_on_action(long long order_id)
     action_send(order_id,"LED", "true", "true", "LED ON IS OK");
 }
 
+/* 执行 LED 关闭指令并回传状态与命令回执 */
 void led_off_action(long long order_id)
 {
     ((struct led_Status *)(dev_package_msg[0].dev_Status))->led_status = LED_OFF;
@@ -78,6 +90,7 @@ void led_off_action(long long order_id)
     action_send(order_id, "LED", "false", "true", "LED OFF IS OK");
 }
 
+/* 开启 DHT11 采集功能开关；若传感器在线则立刻采样上报一次 */
 void DHT11_on_action( long long order_id)
 {
     ((struct DHT11_Status *)(dev_package_msg[1].dev_Status))->DHT11_status = DHT11_ON;
@@ -102,6 +115,7 @@ void DHT11_on_action( long long order_id)
     send_msg( DEV_SEND_TYPE_ORDER_REPLY, strlen(msg_buf), msg_buf);
 }
 
+/* 关闭 DHT11 采集功能开关并上报 null 温湿度占位 */
 void DHT11_off_action(long long order_id)
 {
     ((struct DHT11_Status *)(dev_package_msg[1].dev_Status))->DHT11_status = DHT11_OFF;
@@ -116,6 +130,7 @@ void DHT11_off_action(long long order_id)
 }
 
 
+/* 主动采样一次 DHT11 并发送状态消息与命令执行回执 */
 int DHT11_CHECK_ACTION(long long order_id)
 {
     char msg_buf[256];
@@ -150,6 +165,7 @@ int DHT11_CHECK_ACTION(long long order_id)
     return 0;
 }
 
+/* 将耗时的 DHT11 在线检测 + 采样任务异步投递给线程池，避免阻塞命令接收线程 */
 void DHT11_CHECK_INIT(long long order_id)
 {
     struct pool_DHT11*temp=malloc(sizeof(struct pool_DHT11));
@@ -157,6 +173,7 @@ void DHT11_CHECK_INIT(long long order_id)
     task_add(thread_pool,DHT11_CHECK_START,(void*)temp);
 }
 
+/* 线程池工作任务：先执行 10 秒滑动窗口在线检测，通过后再读取温湿度 */
 void DHT11_CHECK_START(void *arg)
 {
     struct pool_DHT11* temp=(struct pool_DHT11*)arg;
@@ -180,6 +197,7 @@ void DHT11_CHECK_START(void *arg)
     free(temp);
 }
 
+/* 将串口 fd 按升序插入监听数组，供 select 构造 maxfd */
 int insert(int *wrfd, int infd)
 {
     if (WR_COUNT == WRFD_SIZE)
@@ -212,6 +230,7 @@ int insert(int *wrfd, int infd)
     return 0;
 }
 
+/* 初始化 select 超时结构体与可读文件描述符集合 */
 void select_prepare(int *wrfd, int timeout_ms)
 {
 
@@ -227,6 +246,7 @@ void select_prepare(int *wrfd, int timeout_ms)
     }
 }
 
+/* 阻塞等待串口可读事件，自动重试 EINTR 信号中断 */
 int select_apply()
 {
     int ret;
@@ -237,6 +257,7 @@ int select_apply()
     return (ret > 0) ? 1 : (ret == 0 ? 0 : -1);
 }
 
+/* 配置 RS485 串口为原始模式（Raw Mode）、8N1、无硬件/软件流控 */
 int uart_config(int fd, speed_t baud)
 {
     struct termios tio;
@@ -266,6 +287,7 @@ int uart_config(int fd, speed_t baud)
     return 1;
 }
 
+/* 循环发送完整的 Modbus RTU 请求帧 */
 int write_modbus(uint8_t *order, int size_num, int fd)
 {
     int count_write = 0;
@@ -282,6 +304,7 @@ int write_modbus(uint8_t *order, int size_num, int fd)
     return count_write;
 }
 
+/* 基于 select 的两段超时串口读取：首字节等 first_ms，后续帧间静默 idle_ms 判定收帧结束 */
 int read_modbus(uint8_t *reply, int len, int fd, int first_ms, int idle_ms)
 {
     int total = 0;
@@ -311,6 +334,7 @@ int read_modbus(uint8_t *reply, int len, int fd, int first_ms, int idle_ms)
     return total;
 }
 
+/* Modbus 继电器执行失败时的统一错误回执发送与串口关闭 */
 void Relay_order_error_send(long long order_id, int FAIL_TYPE, int fd, char *error_buf)
 {
     char msg_buf[2048];
@@ -322,6 +346,12 @@ void Relay_order_error_send(long long order_id, int FAIL_TYPE, int fd, char *err
 }
 
 
+/*
+ * 执行 Modbus RTU 继电器帧收发、CRC16 与异常码校验，并同步更新本地状态缓存：
+ * - relay_table_sequence == 0      : FC01 读取 8 路物理状态（命令查询与周期上报共用）
+ * - relay_table_sequence == SINGLE : FC05 控制单路继电器开关
+ * - relay_table_sequence == 1 / 2  : FC0F 全部开启 / 全部关闭
+ */
 void Relay_order_run(long long order_id, uint8_t *para, int para_size, int *relay_table_sequence)
 {
     WR_COUNT = 0;
@@ -463,6 +493,7 @@ void Relay_order_run(long long order_id, uint8_t *para, int para_size, int *rela
     return;
 }
 
+/* 直接返回内存中的继电器状态缓存，不触发串口 Modbus 通信 */
 void relay_cache_check(long long order_id)
 {
     char msg_buf[256];
@@ -474,6 +505,7 @@ void relay_cache_check(long long order_id)
 }
 
 
+/* 云端指令总路由：依次匹配固定命令表、单路 RELAY1~8 动态指令、预设 Modbus 指令表 */
 void handle_cloud_order(char *recv_buf, long long order_id)
 {
     int command_num = command_list_num;

@@ -1,7 +1,15 @@
+/*
+ * 文件名: device_real_share.c
+ * 说明:   设备端网络通信、断网续传本地文件队列与各业务工作线程实现
+ *         - 完整读写与 9 字节自定义帧收发（send_msg / recv_msg）
+ *         - 本地文件队列断网续传：2000 行滚动裁剪（丢弃最早 400 行 + rename 原子替换）与偏移量断点补发
+ *         - 心跳线程（3s）、周期上报线程（60s）、云端命令接收线程与上线补发线程
+ */
 #include "device_real_headfile.h"
 #include "thread_pool.h"
 int DHT11_online_flag = DHT11_CLOSE;
 
+/* 循环写满指定长度数据，自动处理 EINTR 信号中断与短写 */
 int write_full(int fd, char *buf, int len) {
   int total = 0;
   while (total < len) {
@@ -20,6 +28,7 @@ int write_full(int fd, char *buf, int len) {
   return total;
 }
 
+/* 循环读满指定长度数据，处理 TCP 拆包与 EINTR 中断 */
 int read_full(int fd, char *buf, int len) {
   int total = 0;
   while (total < len) {
@@ -38,6 +47,7 @@ int read_full(int fd, char *buf, int len) {
   return total;
 }
 
+/* 按 [dev_id 4B BE][type 1B][data_len 4B BE][data] 格式加锁发送一帧 TCP 数据 */
 int send_msg(char type, int data_len, char *data) {
   int dev_id = htonl(DEV_ID);
   int len = htonl(data_len);
@@ -63,6 +73,7 @@ fail:
   return -1;
 }
 
+/* 按 9 字节包头解析并接收一帧服务端下发数据，动态分配 payload 内存由调用方释放 */
 int recv_msg(int fd, char *type, char **data, int *data_len) {
   int dev_id, len;
 
@@ -101,6 +112,7 @@ int recv_msg(int fd, char *type, char **data, int *data_len) {
   return 0;
 }
 
+/* 心跳保活线程：每 3 秒向服务端发送心跳帧，断线时退出 */
 void *heart_thread(void *arg) {
   while (1) {
     int temp_flag = 1;
@@ -114,6 +126,7 @@ void *heart_thread(void *arg) {
   }
 }
 
+/* 断网续传分片补发：按偏移量逐行读取 storage_file 发送，每满 3 秒穿插心跳避免服务端判超时 */
 int online_send() {
   time_t t_pre = time(NULL);
   int ret = 0;
@@ -165,6 +178,7 @@ int online_send() {
   return 0;
 }
 
+/* 获取文件当前总字节大小，并恢复原有读写偏移 */
 off_t get_file_size(int fd)
 {
     off_t save = lseek(fd, 0, SEEK_CUR);
@@ -178,6 +192,7 @@ off_t get_file_size(int fd)
 }
 
 
+/* 上线补发线程：重连后持续追发离线缓存，全部发完后 ftruncate 清空文件并复位偏移量 */
 void *online_send_thread(void *arg) {
   int temp_flag;
   while (1) {
@@ -216,6 +231,7 @@ void *online_send_thread(void *arg) {
   return NULL;
 }
 
+/* 本地队列滚动裁剪：当 storage_file 超过 2000 行时丢弃最早 400 行，通过临时文件 + rename 原子替换并修正读偏移 */
 void clear_file()
 {
   char buf[512];
@@ -274,6 +290,7 @@ void clear_file()
   pthread_mutex_unlock(&STORAGE_FILE_MUTEX);
 }
 
+/* 将断网期间发送失败的上报消息按 "<type><payload>\n" 格式追加落盘到本地队列文件 */
 void write_to_storage(char*msg_buf,char type)
 {
   clear_file();
@@ -295,6 +312,7 @@ void write_to_storage(char*msg_buf,char type)
 
 
 
+/* 周期状态上报线程：约 60 秒执行一次（10 秒 DHT11 在线检测 + 50 秒休眠），断网时写入本地文件队列 */
 void *report_thread(void *arg) {
   char msg_buf[512];
   while (1) {

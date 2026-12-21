@@ -1,3 +1,4 @@
+# 嵌入式 Linux 智能网关（设备端 / 中转服务端 / 测试云端）CMake 构建配置
 cmake_minimum_required(VERSION 3.16)
 project(SMART LANGUAGES C)
 set(CMAKE_C_STANDARD 11)

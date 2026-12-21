@@ -1,6 +1,15 @@
 
+/*
+ * 文件名: imx6ull_device_control.c
+ * 说明:   设备端底层外设交互封装
+ *         - LED：通过 Linux sysfs GPIO 接口控制（gpio131，低电平点亮）
+ *         - DHT11：通过字符设备 /dev/dht11 的 ioctl 初始化与读取，配合 klogctl 滑动窗口判在线
+ *         - 继电器：开机通过 RS485 Modbus RTU (FC01) 同步 8 路物理状态到内存缓存
+ */
 #include "device_real_headfile.h"
 static int dht11_fd = -1;
+
+/* 向指定 sysfs 属性文件写入字符串值 */
 void write_sys_value(const char *path, const char *value)
 {
     FILE *fp = fopen(path, "w");
@@ -13,6 +22,7 @@ void write_sys_value(const char *path, const char *value)
     fclose(fp);
 }
 
+/* 导出并初始化指定 GPIO 为输出方向，默认拉高（熄灭状态） */
 void gpio_init(const char *gpio_path, const char *gpio_dir, const char *name)
 {
     if (access(gpio_path, F_OK) != 0)
@@ -26,6 +36,7 @@ void gpio_init(const char *gpio_path, const char *gpio_dir, const char *name)
     write_sys_value(path, "1");
 }
 
+/* 取消导出指定 sysfs GPIO */
 void gpio_destory(const char *name)
 {
     char path[128];
@@ -36,6 +47,7 @@ void gpio_destory(const char *name)
     }
 }
 
+/* 关闭板载 LED（低电平有效，写 1 熄灭） */
 void gpio_led_off()
 {
     char path[128];
@@ -43,6 +55,7 @@ void gpio_led_off()
     write_sys_value(path, "1");
 }
 
+/* 点亮板载 LED（低电平有效，写 0 点亮） */
 void gpio_led_on()
 {
     char path[128];
@@ -123,6 +136,7 @@ void  dht11_online_check(void)
     return;
 }
 
+/* 打开 /dev/dht11 字符设备并通过 ioctl 绑定引脚号，初始化后等待传感器稳定 */
 int dht11_init()
 {
     dht11_fd = open("/dev/dht11", O_RDWR);
@@ -252,6 +266,7 @@ void relay_state_sync()
     close(fd);
 }
 
+/* 初始化预设 Modbus 继电器指令表的 CRC16，并开机同步一次实际继电器状态 */
 void relay_order_init()
 {
     for (int i = 0; i < relay_cmd_num; i++)

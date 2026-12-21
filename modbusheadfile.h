@@ -1,3 +1,7 @@
+/*
+ * 文件名: modbusheadfile.h
+ * 说明:   RS485 / Modbus RTU 独立串口调试工具头文件
+ */
 #ifndef __MODBUSHEADFILE__
 #define __MODBUSHEADFILE__
 #define _DEFAULT_SOURCE

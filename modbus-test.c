@@ -1,3 +1,7 @@
+/*
+ * 文件名: modbus-test.c
+ * 说明:   RS485 Modbus RTU 独立串口测试程序（使用 FC01 查询 8 路继电器状态）
+ */
 #include "modbusheadfile.h"
 #define WRFD_SIZE 1024
 int WRContainer[WRFD_SIZE+1];
@@ -5,6 +9,7 @@ int WR_COUNT=0;
 struct timeval tv;
 fd_set rfds;
 
+/* 将文件描述符按升序插入监听数组，方便 select 快速取 maxfd */
 int insert(int *wrfd,int infd)
 {
     if(WR_COUNT==WRFD_SIZE)
@@ -37,6 +42,7 @@ int insert(int *wrfd,int infd)
     return 0;
 }
 
+/* 填充 select 超时时间与读集合 rfds */
 void select_prepare(int *wrfd,int timeout_ms)
 {
 
@@ -53,6 +59,7 @@ void select_prepare(int *wrfd,int timeout_ms)
 }
 
 
+/* 执行 select 等待可读事件，自动处理 EINTR 信号中断 */
 int select_apply()
 {
     int ret;
@@ -65,6 +72,7 @@ int select_apply()
 
 
 
+/* 配置串口为原始模式（Raw Mode）、8N1、无流控 */
 int uart_config(int fd, speed_t baud)
 {
     struct termios tio;
@@ -95,6 +103,7 @@ int uart_config(int fd, speed_t baud)
 }
 
 
+/* 循环写满指定长度的 Modbus RTU 请求帧 */
 int write_modbus(uint8_t *order, int size_num, int fd)
 {
     int count_write = 0;
@@ -111,6 +120,7 @@ int write_modbus(uint8_t *order, int size_num, int fd)
     return count_write;
 }
 
+/* 基于 select 的两段超时串口读取：首字节等待 first_ms，帧间静默 idle_ms 判帧结束 */
 int read_modbus(uint8_t *reply, int len, int fd,int first_ms,int idle_ms)
 {
     int total = 0;

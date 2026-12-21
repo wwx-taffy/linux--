@@ -1,7 +1,11 @@
+/*
+ * 文件名: device_real_order_init.c
+ * 说明:   设备端命令分发表、Modbus RTU 预设指令表、CRC16 校验计算与继电器位图解析
+ */
 #include "device_real_headfile.h"   
 #include "thread_pool.h"                                          
 
-
+/* 逐位解析继电器状态并更新全局缓存字符串 relay_status_Storage 的辅助宏 */
 #define RELAY_MATCH\
     {\
         pthread_mutex_lock(&RELAY_MUTEX);\
@@ -20,6 +24,8 @@
 
 char relay_status_Storage[64] ="[0,0,0,0,0,0,0,0]";
 const int relay_Storage_size =64;
+
+/* 字符串命令到处理函数的静态映射表 */
 struct command command_list[] =
     {
         {"LED ON", led_on_action},
@@ -30,6 +36,7 @@ struct command command_list[] =
         {"Relay CACHE CHECK", relay_cache_check}};
 const int command_list_num = sizeof(command_list) / sizeof(command_list[0]);
 
+/* 预设 Modbus RTU 指令表（初始化时自动追加 2 字节 CRC16 校验码） */
 struct relay_cmd relay_table[] =
     {
         {"Relay PHYSICAL CHECK", {0x01, 0x01, 0x00, 0x00, 0x00, 0x08}, 6},
@@ -37,6 +44,7 @@ struct relay_cmd relay_table[] =
         {"Relay ALL OFF", {0x01, 0x0F, 0x00, 0x00, 0x00, 0x08, 0x01, 0x00}, 8},
 };
 
+/* 标准 Modbus RTU CRC16 校验计算（多项式 0xA001，初值 0xFFFF） */
 uint16_t crc16_modbus(const uint8_t *buf, int len)
 {
     uint16_t crc = 0xFFFF;
@@ -49,6 +57,7 @@ uint16_t crc16_modbus(const uint8_t *buf, int len)
     return crc;
 }
 
+/* 计算 CRC16 并以小端顺序追加到 Modbus 帧末尾，同时将帧长 +2 */
 void CRC_MATH(uint8_t *buf, int *real_len)
 {
     int len = *real_len;

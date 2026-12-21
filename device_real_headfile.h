@@ -1,3 +1,7 @@
+/*
+ * 文件名: device_real_headfile.h
+ * 说明:   设备端（i.MX6ULL）通信协议宏定义、外设数据结构与各模块接口声明汇总
+ */
 #ifndef __DEVICE_REAL_HEADFILE_H__
 #define __DEVICE_REAL_HEADFILE_H__
 

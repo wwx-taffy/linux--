@@ -1,3 +1,4 @@
+# 嵌入式 Linux 智能网关 Makefile（支持本机编译、ASan 内存检错与 ARM 交叉编译）
 all:myheadfile.h \
 	device_real_headfile.h thread_pool.h\
 	server_cloud_order_run.h server_function.h\

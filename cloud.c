@@ -1,3 +1,9 @@
+/*
+ * 文件名: cloud.c
+ * 说明:   智能网关命令行测试云端（MQTT 客户端）
+ *         用于订阅所有设备上行状态、周期上报、命令回执及上下线事件，
+ *         通过 cJSON 解析并缓存各设备最新状态，支持终端交互下发带递增单号的控制指令。
+ */
 #include "myheadfile.h"
 #include <cjson/cJSON.h>
 #define CLOUD_TOPIC "gateway/control/"
@@ -18,6 +24,7 @@ FILE *fp_report;
 long long ORDER_ID = 0;
 struct device_state *device_Container[CONTAINER_MAX];
 int Container_count = 0;
+/* 单个设备的云端状态镜像结构体 */
 struct device_state
 {
     int dev_id;
@@ -45,6 +52,7 @@ struct device_state
     time_t last_seen;
 };
 
+/* 查找或新建设备状态镜像槽位，返回对应下标 */
 int push_Container(int id)
 {
     for (int i = 0; i < Container_count; i++)
@@ -73,6 +81,7 @@ int push_Container(int id)
     return Container_count - 1;
 }
 
+/* 设备下线时从状态容器中移除并释放内存（尾部交换 O(1) 删除） */
 void remove_dev(int num)
 {
     if (num + 1 < Container_count)
@@ -90,6 +99,7 @@ void remove_dev(int num)
     return;
 }
 
+/* 使用 cJSON 解析设备上行 JSON 负载并更新内存中的设备状态快照 */
 void json_Analysis(int num, char *json)
 {
     cJSON *root = cJSON_Parse(json);
@@ -179,6 +189,7 @@ void json_Analysis(int num, char *json)
     cJSON_Delete(root);
 }
 
+/* MQTT 连接成功回调：订阅设备回复、状态、上报、上下线及服务端日志主题 */
 void connect_callback(struct mosquitto *mosq, void *obj, int result)
 {
     if (result == 0)
@@ -197,6 +208,7 @@ void connect_callback(struct mosquitto *mosq, void *obj, int result)
         printf("connect to broker fail\n");
     }
 }
+/* MQTT 消息接收回调：从主题后缀提取设备 ID 并交给 json_Analysis 更新状态，服务端消息直接写日志 */
 void message_callback(struct mosquitto *mosq, void *userdata, const struct mosquitto_message *message)
 {
     time_t t = time(NULL);
@@ -240,11 +252,13 @@ void message_callback(struct mosquitto *mosq, void *userdata, const struct mosqu
     }
 }
 
+/* MQTT 订阅完成回调 */
 void subscribe_callback(struct mosquitto *mosq, void *obj, int mid, int qos_count, const int *granted_qos)
 {
     printf("Subscribe success\n");
 }
 
+/* 将云端发出的控制指令按时间戳记录到本地日志文件 */
 void order_write_log(char *buf)
 {
     time_t t = time(NULL);

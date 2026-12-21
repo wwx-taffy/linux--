@@ -1,8 +1,17 @@
+/*
+ * 文件名: server_function.c
+ * 说明:   中转服务端核心逻辑实现
+ *         - MQTT 回调：接收云端下发指令并通过 dup(fd) 脱离互斥锁安全转发到对应设备 TCP 连接
+ *         - 连接管理：epoll 新连接接入、重复 dev_id 踢旧保新、心跳超时巡检、O(1) 尾部交换移除设备
+ *         - 协议拆包：单连接缓冲区循环按 9 字节定长包头拆帧防粘包，并按消息类型路由到对应 MQTT 主题
+ */
 #include "server_function.h"
 #include "server_cloud_order_run.h"
 
+/* 保护全局在线设备数组 dev_msg/dev_fd/dev_num 在 epoll 主线程与 mosquitto 回调线程间的并发访问 */
 pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 
+/* MQTT 连接成功回调：订阅云端控制主题 gateway/control/# */
 void connect_callback(struct mosquitto *mosq_para, void *obj, int result)
 {
     if (result)
@@ -16,11 +25,13 @@ void connect_callback(struct mosquitto *mosq_para, void *obj, int result)
     }
 }
 
+/* MQTT 断连回调 */
 void disconnect_callback(struct mosquitto *mosq_para, void *obj, int result)
 {
     printf("----Disconnected----\n");
 }
 
+/* MQTT 下行消息回调：解析目标 dev_id，锁内 dup(fd) 复制句柄后在锁外写 TCP，避免阻塞主线程或 fd 竞态关闭 */
 void message_callback(struct mosquitto *mosq_para, void *obj, const struct mosquitto_message *message)
 {
     (void)mosq_para;
@@ -62,11 +73,13 @@ void message_callback(struct mosquitto *mosq_para, void *obj, const struct mosqu
     return;
 }
 
+/* MQTT 订阅成功回调 */
 void subscribe_callback(struct mosquitto *mosq, void *obj, int mid, int qos_count, const int *granted_qos)
 {
     printf("Subscribed Topic Successfully\n");
 }
 
+/* 统一设备下线清理：尾部元素前移实现 O(1) 删除、发布离线事件、从 epoll 注销并释放 fd 与结构体 */
 void remove_dev(int index)
 {
     struct dev_msg *msg = dev_msg[index];
@@ -114,12 +127,14 @@ void remove_dev(int index)
     mosquitto_publish(mosq, NULL,CLOUD_RECV_SERVER_MSG_TOPIC, strlen(publish_buf), publish_buf, 0, false);
 }
 
+/* 刷新指定槽位设备的最近心跳时间戳 */
 void heart_beat(int index)
 {
     time_t now = time(NULL);
     dev_time[index] = now;
 }
 
+/* 全量心跳超时巡检：超过 DEV_TIMEOUT 秒未收到心跳则调用 remove_dev 踢下线 */
 void heart_check()
 {
 
@@ -145,6 +160,7 @@ void heart_check()
     }
 }
 
+/* 检查是否存在相同 dev_id 的旧连接；若重复则移除旧连接并修正当前槽位下标 */
 bool check_dev_re_ID(int id, int *index)
 {
     int index_id=*index;
@@ -163,6 +179,7 @@ bool check_dev_re_ID(int id, int *index)
     return false;
 }
 
+/* 监听套接字可读处理：accept 新设备连接、配置发送超时 SO_SNDTIMEO、注册进 epoll 并分配槽位 */
 void dev_socket_happen(int sockfd)
 {
     struct sockaddr_in dev;
@@ -213,6 +230,7 @@ void dev_socket_happen(int sockfd)
     mosquitto_publish(mosq, NULL,CLOUD_RECV_SERVER_MSG_TOPIC, strlen(publish_buf), publish_buf, 0, false);
 }
 
+/* 已连接设备事件处理：读入数据并循环按 9 字节包头拆包防粘包，按消息类型转发至对应 MQTT 主题 */
 void dev_happen_part(int i)
 {
     int index = -1;
@@ -267,6 +285,7 @@ void dev_happen_part(int i)
             remove_dev(index);
             return;
         }
+        /* 循环解析缓冲区中所有完整帧（9 字节包头 + data_len 字节负载），处理粘包与半包 */
         while (dev_len[index] >= 9)
         {
             memcpy(&dev_id, dev_buf[index], 4);
@@ -345,6 +364,7 @@ void dev_happen_part(int i)
                 mosquitto_publish(mosq, NULL, dev_topic, dev_data_len, dev_data, 0, false);
             }
 
+            /* 将剩余未解析的半包字节前移到缓冲区起始位置，等待下次 epoll 可读继续拼接 */
             memmove(dev_buf[index], dev_buf[index] + dev_data_len + 9, dev_len[index] - dev_data_len - 9);
             dev_len[index] = dev_len[index] - dev_data_len - 9;
         }
