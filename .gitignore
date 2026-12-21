@@ -1,0 +1,24 @@
+# 可执行文件
+server
+cloud
+imx6ull_device
+modbus-test
+test_resume_rate
+device_sim_1
+device_sim_2
+device_sim_multi
+tempCodeRunnerFile
+
+# 临时练手文件
+c-test
+c-test.c
+test
+test.c
+
+# 构建产物与中间文件
+build/
+*.o
+
+# 日志与本地编辑器配置
+*.log
+.vscode/
